@@ -1,0 +1,192 @@
+"""
+-------------------------------------------------------------------------------
+-- Author        : Andrew Thornton
+-- Standard      : Python 3
+-------------------------------------------------------------------------------
+-- Description
+--   Designs the FM stereo demodulator's constants and writes them to
+--   src/fm_demod_pkg.vhd. Run it from py_sim/ after changing a design
+--   parameter below, then rerun the testbenches:
+--
+--       python design_demod_filters.py
+--
+--   The VHDL package is the only copy of the constants: the RTL uses it, and
+--   demodulation_model.py parses it back.
+--
+--   Everything runs at the decimated 240 kSPS except the stereo matrix,
+--   which runs at the 48 kSPS audio rate.
+-------------------------------------------------------------------------------
+"""
+
+import math
+from pathlib import Path
+
+import numpy as np
+from scipy.signal import freqz, remez
+
+PKG_PATH = Path(__file__).resolve().parents[1] / "src" / "fm_demod_pkg.vhd"
+
+# ── Design parameters ─────────────────────────────────────────────────────────
+FS_HZ            = 240_000      # demodulator sample rate
+MPX_W            = 18           # discriminator output bits, +-2**17 is +-pi rad/sample
+
+PILOT_HZ         = 19_000
+PILOT_LPF_SHIFT  = 6            # phase detector one-pole low-pass, alpha = 2**-6
+PILOT_KP_SHIFT   = 7            # proportional gain 2**-7
+PILOT_KI_SHIFT   = 18           # integral gain 2**-18
+SIN_LUT_BITS     = 12           # NCO sine table, 4096 entries
+SIN_LUT_W        = 16
+
+DEEMPH_TAU_S     = 50e-6        # Australian de-emphasis
+DEEMPH_ALPHA_BITS = 18
+DEEMPH_FRAC_BITS = 8
+
+AUDIO_DECIMATION = 5            # 240 kHz -> 48 kHz
+AUDIO_PASS_HZ    = 15_000
+AUDIO_STOP_HZ    = 19_000       # the pilot must be gone
+AUDIO_LPF_TAPS   = 201
+AUDIO_STOP_WEIGHT = 30
+AUDIO_LPF_COEF_BITS = 18
+AUDIO_LPF_GAIN_BITS = 19        # coefficients sum to 2**19, unity DC gain
+
+DROOP_BITS       = 14
+OUTPUT_SHIFT     = 2            # (S +- D) >> 2 gives the 16 bit outputs
+
+# Peak deviation and pilot injection, only used to report the PLL's loop
+# bandwidth: the phase detector gain scales with the pilot amplitude
+PEAK_DEVIATION_HZ = 75_000
+PILOT_INJECTION   = 0.10
+
+
+def design_audio_lpf():
+    """15 kHz low-pass, quantised to sum exactly to 2**GAIN_BITS and kept symmetric."""
+    h = remez(AUDIO_LPF_TAPS, [0, AUDIO_PASS_HZ, AUDIO_STOP_HZ, FS_HZ / 2], [1, 0],
+              weight=[1, AUDIO_STOP_WEIGHT], fs=FS_HZ)
+    h = (h + h[::-1]) / 2
+    q = np.round(h / h.sum() * 2 ** AUDIO_LPF_GAIN_BITS).astype(np.int64)
+    q[AUDIO_LPF_TAPS // 2] += 2 ** AUDIO_LPF_GAIN_BITS - q.sum()
+    assert q.sum() == 2 ** AUDIO_LPF_GAIN_BITS
+    assert np.array_equal(q, q[::-1])
+    assert np.abs(q).max() < 2 ** (AUDIO_LPF_COEF_BITS - 1)
+
+    w, H = freqz(q / 2 ** AUDIO_LPF_GAIN_BITS, worN=1 << 16, fs=FS_HZ)
+    db = 20 * np.log10(np.abs(H) + 1e-15)
+    passband = db[w <= AUDIO_PASS_HZ]
+    print(f"Audio LPF: {AUDIO_LPF_TAPS} taps, passband {passband.min():+.3f} to "
+          f"{passband.max():+.3f} dB, stopband from {AUDIO_STOP_HZ / 1e3:g} kHz "
+          f"{db[w >= AUDIO_STOP_HZ].max():.1f} dB")
+    return q
+
+
+def pilot_freq_word():
+    return round(PILOT_HZ / FS_HZ * 2 ** 32)
+
+
+def report_pll():
+    """Loop natural frequency and damping for a pilot at PILOT_INJECTION."""
+    pilot_amp = PILOT_INJECTION * PEAK_DEVIATION_HZ / (FS_HZ / 2) * 2 ** (MPX_W - 1)
+    kd = 0.5 * pilot_amp * (2 ** (SIN_LUT_W - 1) - 1)      # detector output per rad
+    nco = 2 * math.pi / 2 ** 32                              # rad per sample per LSB
+    kp = kd * nco * 2.0 ** -PILOT_KP_SHIFT
+    ki = kd * nco * 2.0 ** -PILOT_KI_SHIFT
+    wn = math.sqrt(ki) * FS_HZ
+    zeta = kp * FS_HZ / (2 * wn)
+    lpf_hz = 2.0 ** -PILOT_LPF_SHIFT * FS_HZ / (2 * math.pi)
+    print(f"Pilot PLL: natural frequency {wn / (2 * math.pi):.1f} Hz, damping {zeta:.2f}, "
+          f"detector low-pass corner {lpf_hz:.0f} Hz")
+
+
+def deemph_alpha():
+    alpha = 1 - math.exp(-1 / (FS_HZ * DEEMPH_TAU_S))
+    return round(alpha * 2 ** DEEMPH_ALPHA_BITS)
+
+
+def droop_gain():
+    """
+    The conjugate-multiply discriminator averages the frequency over a sample,
+    a sinc(f/fs) response, so L-R around 38 kHz comes out ~4% low. The gain
+    also includes the x2 the mixer leaves out to stay within MPX_W bits.
+    """
+    sinc = np.sinc((2 * PILOT_HZ) / FS_HZ)
+    return round(2 / sinc * 2 ** DROOP_BITS)
+
+
+def write_package(coef):
+    lines = []
+    for k, c in enumerate(coef):
+        sep = ");" if k == len(coef) - 1 else ","
+        lead = "(" if k == 0 else " "
+        lines.append(f"    {lead}to_signed({int(c)}, AUDIO_LPF_COEF_BITS){sep}")
+    coef_text = "\n".join(lines)
+
+    text = f"""-------------------------------------------------------------------------------
+-- Author        : Andrew Thornton
+-- Standard      : VHDL 2008
+-------------------------------------------------------------------------------
+-- Description   : Constants for the FM stereo demodulator
+--
+-- Generated by py_sim/design_demod_filters.py, do not edit by hand. Change a
+-- design parameter there and rerun it instead. py_sim/demodulation_model.py
+-- parses this file, so it is the only copy of these constants.
+-------------------------------------------------------------------------------
+
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+
+library vhdl_common;
+use vhdl_common.common_types_pkg.all;
+
+package fm_demod_pkg is
+
+  -- The demodulator runs at {FS_HZ} samples per second
+  constant DEMOD_SAMPLE_RATE_HZ : positive := {FS_HZ};
+
+  -- MPX, the discriminator output: the phase change per sample as an MPX_W
+  -- bit fraction of pi, so +-2**(MPX_W-1) is +-pi rad, a +-{FS_HZ // 2000} kHz deviation
+  constant MPX_W : positive := {MPX_W};
+
+  -- Pilot PLL. PILOT_FREQ_WORD is {PILOT_HZ} Hz as a 32 bit phase increment per
+  -- sample. The phase detector output is low-passed with alpha 2**-LPF_SHIFT,
+  -- then a PI loop filter with gains 2**-KP_SHIFT and 2**-KI_SHIFT adjusts it.
+  constant PILOT_FREQ_WORD : natural  := {pilot_freq_word()};
+  constant PILOT_LPF_SHIFT : natural  := {PILOT_LPF_SHIFT};
+  constant PILOT_KP_SHIFT  : natural  := {PILOT_KP_SHIFT};
+  constant PILOT_KI_SHIFT  : natural  := {PILOT_KI_SHIFT};
+  constant SIN_LUT_BITS    : positive := {SIN_LUT_BITS};
+  constant SIN_LUT_W       : positive := {SIN_LUT_W};
+
+  -- {DEEMPH_TAU_S * 1e6:g} us de-emphasis, a one-pole low-pass with
+  -- alpha = 1 - exp(-1/(fs*tau)) as a DEEMPH_ALPHA_BITS bit fraction
+  constant DEEMPH_ALPHA      : natural  := {deemph_alpha()};
+  constant DEEMPH_ALPHA_BITS : positive := {DEEMPH_ALPHA_BITS};
+  constant DEEMPH_FRAC_BITS  : natural  := {DEEMPH_FRAC_BITS};
+
+  -- Audio low-pass and decimate by {AUDIO_DECIMATION} to {FS_HZ // AUDIO_DECIMATION // 1000} kHz: flat to {AUDIO_PASS_HZ // 1000} kHz,
+  -- stopband from {AUDIO_STOP_HZ // 1000} kHz. The coefficients sum to 2**AUDIO_LPF_GAIN_BITS.
+  constant AUDIO_DECIMATION    : positive := {AUDIO_DECIMATION};
+  constant AUDIO_LPF_TAPS      : positive := {AUDIO_LPF_TAPS};
+  constant AUDIO_LPF_COEF_BITS : positive := {AUDIO_LPF_COEF_BITS};
+  constant AUDIO_LPF_GAIN_BITS : natural  := {AUDIO_LPF_GAIN_BITS};
+  constant AUDIO_LPF_COEF      : array_signed_t(0 to AUDIO_LPF_TAPS-1)(AUDIO_LPF_COEF_BITS-1 downto 0) :=
+{coef_text}
+
+  -- Stereo matrix. L-R is multiplied by DROOP_GAIN / 2**DROOP_BITS: x2 for
+  -- the mixer and 1/sinc(38 kHz / fs) for the discriminator's droop.
+  -- L and R are (S +- D) >> OUTPUT_SHIFT.
+  constant DROOP_GAIN   : natural := {droop_gain()};
+  constant DROOP_BITS   : natural := {DROOP_BITS};
+  constant OUTPUT_SHIFT : natural := {OUTPUT_SHIFT};
+
+end package fm_demod_pkg;
+"""
+    PKG_PATH.write_text(text)
+    print(f"Wrote {PKG_PATH}")
+
+
+if __name__ == "__main__":
+    coef = design_audio_lpf()
+    report_pll()
+    print(f"De-emphasis: alpha {deemph_alpha()} / 2**{DEEMPH_ALPHA_BITS}")
+    print(f"Droop gain: {droop_gain()} / 2**{DROOP_BITS} = {droop_gain() / 2 ** DROOP_BITS:.5f}")
+    write_package(coef)

@@ -57,13 +57,9 @@ import cocotb
 from cocotb.clock    import Clock
 from cocotb.triggers import RisingEdge, ReadOnly, ClockCycles
 from cocotb.utils    import get_sim_time
-from cocotb_tools.runner import get_runner
 
 TB_DIR       = Path(__file__).resolve().parent
 REPO_ROOT    = TB_DIR.parents[1]                  # tb/fm_receiver_tb -> repo root
-SRC_DIR      = REPO_ROOT / "src"
-COMMON_SRC   = REPO_ROOT / "sub" / "VHDL_Common" / "src"
-BUILD_DIR    = TB_DIR / "sim_build"
 PY_SIM_DIR   = REPO_ROOT / "py_sim"
 IQ_FILE      = PY_SIM_DIR / "raw_data_files" / "iq_245M.bin"
 
@@ -71,6 +67,8 @@ VHDL_COMMON_TB = REPO_ROOT / "sub" / "VHDL_Common" / "tb" / "polyphase_decimator
 
 sys.path.insert(0, str(PY_SIM_DIR))
 sys.path.insert(0, str(VHDL_COMMON_TB))
+sys.path.insert(0, str(TB_DIR.parent / "common"))
+from stream_harness import run_nvc  # noqa: E402
 from decimation_model import (  # noqa: E402
     decimate_iq, DECIMATION, INPUT_RATE_HZ, OUTPUT_RATE_HZ, STAGE_FILTERS, COEFFICIENT_SETS,
 )
@@ -309,32 +307,4 @@ async def test_py_sim_capture(dut):
 @pytest.mark.prod
 def test_fm_receiver_runner():
     """Build fm_receiver with NVC and run the cocotb tests in this module."""
-    runner = get_runner("nvc")
-
-    runner.build(
-        sources=[
-            COMMON_SRC / "common_pkg" / "common_types_pkg.vhd",
-            COMMON_SRC / "dsp" / "math_utils_pkg.vhd",
-            COMMON_SRC / "dsp" / "fir_filter_pkg.vhd",
-            COMMON_SRC / "dsp" / "polyphase_decimator_symmetrical.vhd",
-            COMMON_SRC / "dsp" / "complex_mult.vhd",
-            COMMON_SRC / "dsp" / "atan2_cordic.vhd",
-        ],
-        hdl_library="vhdl_common",
-        build_args=["--std=2008"],
-        build_dir=BUILD_DIR,
-    )
-
-    runner.build(
-        sources=[SRC_DIR / "fm_demodulate.vhd", SRC_DIR / "fm_receiver.vhd"],
-        hdl_toplevel="fm_receiver",
-        build_args=["--std=2008"],
-        build_dir=BUILD_DIR,
-    )
-
-    runner.test(
-        hdl_toplevel="fm_receiver",
-        test_module="fm_receiver_tb",
-        test_dir=BUILD_DIR,
-        test_args=["--wave=wave.fst"] if os.environ.get("WAVES") == "1" else [],
-    )
+    run_nvc("fm_receiver", "fm_receiver_tb", TB_DIR)

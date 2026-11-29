@@ -12,6 +12,13 @@ VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/fir_filter_pkg.
 VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/polyphase_decimator_symmetrical.vhd
 VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/complex_mult.vhd
 VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/atan2_cordic.vhd
+VHDL_SOURCES += $(PWD)/../../src/fm_demod_pkg.vhd
+VHDL_SOURCES += $(PWD)/../../src/fm_discriminator.vhd
+VHDL_SOURCES += $(PWD)/../../src/pilot_pll.vhd
+VHDL_SOURCES += $(PWD)/../../src/stereo_mixer.vhd
+VHDL_SOURCES += $(PWD)/../../src/deemphasis_filter.vhd
+VHDL_SOURCES += $(PWD)/../../src/fir_decimator.vhd
+VHDL_SOURCES += $(PWD)/../../src/stereo_matrix.vhd
 VHDL_SOURCES += $(PWD)/../../src/fm_demodulate.vhd
 VHDL_SOURCES += $(PWD)/../../src/fm_receiver.vhd
 
