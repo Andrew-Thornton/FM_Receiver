@@ -31,38 +31,14 @@ import cocotb
 from cocotb.clock    import Clock
 from cocotb.triggers import RisingEdge, FallingEdge, ReadOnly, Timer, ClockCycles
 
-REPO_ROOT  = Path(__file__).resolve().parents[2]       # tb/common -> repo root
-SRC_DIR    = REPO_ROOT / "src"
-COMMON_SRC = REPO_ROOT / "sub" / "VHDL_Common" / "src"
-PY_SIM_DIR = REPO_ROOT / "py_sim"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hdl_sources import REPO_ROOT, PY_SIM_DIR, VHDL_COMMON_SOURCES, FM_SOURCES  # noqa: E402,F401
 
 if str(PY_SIM_DIR) not in sys.path:
     sys.path.insert(0, str(PY_SIM_DIR))
 
 CLOCK_PERIOD_PS = 4068          # ~245.76 MHz
 RESET_CYCLES    = 10
-
-VHDL_COMMON_SOURCES = [
-    COMMON_SRC / "common_pkg" / "common_types_pkg.vhd",
-    COMMON_SRC / "dsp" / "math_utils_pkg.vhd",
-    COMMON_SRC / "dsp" / "fir_filter_pkg.vhd",
-    COMMON_SRC / "dsp" / "polyphase_decimator_symmetrical.vhd",
-    COMMON_SRC / "dsp" / "complex_mult.vhd",
-    COMMON_SRC / "dsp" / "atan2_cordic.vhd",
-]
-
-# FM_Receiver sources in dependency order
-FM_SOURCES = [
-    SRC_DIR / "fm_demod_pkg.vhd",
-    SRC_DIR / "fm_discriminator.vhd",
-    SRC_DIR / "pilot_pll.vhd",
-    SRC_DIR / "stereo_mixer.vhd",
-    SRC_DIR / "deemphasis_filter.vhd",
-    SRC_DIR / "fir_decimator.vhd",
-    SRC_DIR / "stereo_matrix.vhd",
-    SRC_DIR / "fm_demodulate.vhd",
-    SRC_DIR / "fm_receiver.vhd",
-]
 
 
 # ---------------------------------------------------------------------------

@@ -103,6 +103,10 @@ Shared style rules match `sub/VHDL_Common/agents.md`.
   - `run_nvc()`, which builds VHDL_Common and every `src/` file
 - The `fm_demodulate` testbench feeds a sample every 64 clocks rather than 1024, to keep runs short.
 - Long, file-driven runs are for local use only and are skipped unless an environment variable is set: `FM_RX_IQ_SAMPLES` for `tb/fm_receiver_tb`, `FM_DEMOD_SAMPLES` for `tb/fm_demodulate_tb`. One second of audio is about 245 million clocks at the decimator input.
+- `tb/fm_receiver_file_tb` is the full-length listening test.
+  - What it does: a pure VHDL testbench streams `py_sim/raw_data_files/iq_245M.bin` into `fm_receiver`, one sample per clock. `fm_receiver_file_tb.py` builds and runs it with NVC, writes `py_sim/output_files/rtl_stereo_out.wav`, and checks the decimated I/Q and left/right bit-exactly against the py_sim models.
+  - How to run it: `python tb/fm_receiver_file_tb/fm_receiver_file_tb.py`, with `--seconds`, `--iq`, `--wav` and `--no-compare` as options, or `pytest -m long`. pytest.ini deselects `long` tests unless asked for.
+  - How long it takes: NVC runs the receiver at about 78k clocks/s, so 1 s of input takes about 52 minutes. Most of that is pipeline registers recomputing every clock, even on clocks with no valid data. About 60% is in the decimators and about 40% in `atan2_cordic` / `complex_mult`. Clock enables on those VHDL_Common pipelines would speed it up.
 - CI is not set up yet.
 
 ## Repo rules
