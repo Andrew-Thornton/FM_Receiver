@@ -30,6 +30,10 @@
 --       Every stage is a polyphase_decimator_symmetrical with the multiplier
 --       count VHDL_Common's model gives for its coefficients and
 --       CLOCKS_PER_INPUT, so the chain uses the symmetric, zero-skipping form.
+--   test_i2s_outputs
+--       The I2S pins to the amplifiers run at bclk = clk / 80 (3.072 MHz)
+--       with 64 bclk per 48 kHz frame, and send silence through the startup
+--       mute. i2s_transmitter_tb checks the I2S itself.
 --   test_py_sim_capture (local only)
 --       Drives the start of py_sim/raw_data_files/iq_245M.bin and checks it
 --       bit-exactly. Skipped unless FM_RX_IQ_SAMPLES is set to the number of
@@ -120,7 +124,7 @@ class OutputMonitor:
         while True:
             await RisingEdge(dut.dec_vld_o)
             await ReadOnly()
-            self.cycles.append(get_sim_time(unit="ps") // CLOCK_PERIOD_PS)
+            self.cycles.append(round(get_sim_time(unit="ps") / CLOCK_PERIOD_PS))
             self.real.append(dut.dec_real_o.value.to_signed())
             self.imag.append(dut.dec_imag_o.value.to_signed())
 
@@ -270,7 +274,7 @@ async def test_multiplier_count(dut):
     for stage, name in enumerate(STAGE_FILTERS):
         coefficients, _ = COEFFICIENT_SETS[name]
         expected = symmetrical_multipliers(coefficients, 2 ** stage)
-        for instance in ("u_dec_real", "u_dec_imag"):
+        for instance in ("i_dec_real", "i_dec_imag"):
             got = len(getattr(dut.decimation_stage_g[stage], instance).mult_terms)
             assert got == expected, (
                 f"stage {stage} ({name}) {instance} has {got} multipliers, "
@@ -280,6 +284,34 @@ async def test_multiplier_count(dut):
         dut._log.info(f"stage {stage} {name:5s} CLOCKS_PER_INPUT={2 ** stage:3d}: "
                       f"{expected} multipliers each for I and Q")
     dut._log.info(f"{total} multipliers in the decimation chain")
+
+
+@cocotb.test()
+async def test_i2s_outputs(dut):
+    """The I2S pins run at 3.072 MHz / 48 kHz and stay silent through the startup mute."""
+    await start(dut)
+    audio_rate_hz = 48_000
+    frame_bclks = 64
+    bclk_div = INPUT_RATE_HZ // (audio_rate_hz * frame_bclks)
+
+    rises, lrclk, data = [], [], []
+    for _ in range(3 * frame_bclks + 1):
+        await RisingEdge(dut.i2s_bclk_o)
+        rises.append(round(get_sim_time(unit="ps")))
+        lrclk.append(int(dut.i2s_lrclk_o.value))
+        data.append(int(dut.i2s_data_o.value))
+
+    periods = set(np.diff(rises).tolist())
+    assert periods == {bclk_div * CLOCK_PERIOD_PS}, (
+        f"i2s_bclk_o periods {sorted(periods)} ps, expected clk / {bclk_div}"
+    )
+    lr = np.array(lrclk)
+    starts = np.nonzero((lr[:-1] == 1) & (lr[1:] == 0))[0]
+    assert len(starts) >= 2 and set(np.diff(starts).tolist()) == {frame_bclks}, (
+        f"i2s_lrclk_o frames are not {frame_bclks} bclk long"
+    )
+    assert not any(data), "i2s_data_o is not silent during the startup mute"
+    dut._log.info(f"I2S: bclk = clk / {bclk_div}, {frame_bclks} bclk per frame, silent while muted")
 
 
 @cocotb.test(skip=os.environ.get("FM_RX_IQ_SAMPLES") is None)

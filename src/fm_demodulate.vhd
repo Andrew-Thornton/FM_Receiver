@@ -79,7 +79,7 @@ architecture rtl of fm_demodulate is
 begin
 
   -- Demodulates the FM: the phase change per sample is the MPX
-  u_discriminator : entity work.fm_discriminator
+  i_discriminator : entity work.fm_discriminator
   generic map(
     INPUT_DATA_W => INPUT_DATA_W,
     MPX_W        => MPX_W,
@@ -95,7 +95,7 @@ begin
   );
 
   -- Locks to the 19 kHz pilot and gives the 38 kHz subcarrier for each sample
-  u_pilot_pll : entity work.pilot_pll
+  i_pilot_pll : entity work.pilot_pll
   generic map(
     MPX_W        => MPX_W,
     FREQ_WORD    => PILOT_FREQ_WORD,
@@ -115,7 +115,7 @@ begin
   );
 
   -- Splits the MPX into L+R and L-R mixed down to baseband
-  u_mixer : entity work.stereo_mixer
+  i_mixer : entity work.stereo_mixer
   generic map(
     MPX_W => MPX_W,
     SUB_W => SIN_LUT_W
@@ -131,7 +131,7 @@ begin
   );
 
   -- De-emphasises L+R
-  u_deemph_s : entity work.deemphasis_filter
+  i_deemph_s : entity work.deemphasis_filter
   generic map(
     DATA_W     => MPX_W,
     ALPHA      => DEEMPH_ALPHA,
@@ -146,8 +146,8 @@ begin
     vld_o  => de_vld
   );
 
-  -- De-emphasises L-R, its valid matches u_deemph_s's and is left open
-  u_deemph_d : entity work.deemphasis_filter
+  -- De-emphasises L-R, its valid matches i_deemph_s's and is left open
+  i_deemph_d : entity work.deemphasis_filter
   generic map(
     DATA_W     => MPX_W,
     ALPHA      => DEEMPH_ALPHA,
@@ -163,7 +163,7 @@ begin
   );
 
   -- Low-passes L+R to 15 kHz, removing the pilot, and decimates to 48 kHz
-  u_lpf_s : entity work.fir_decimator
+  i_lpf_s : entity work.fir_decimator
   generic map(
     DATA_W       => MPX_W,
     TAPS         => AUDIO_LPF_TAPS,
@@ -181,8 +181,8 @@ begin
   );
 
   -- Low-passes L-R identically, removing the 76 kHz mixing products, its
-  -- valid matches u_lpf_s's and is left open
-  u_lpf_d : entity work.fir_decimator
+  -- valid matches i_lpf_s's and is left open
+  i_lpf_d : entity work.fir_decimator
   generic map(
     DATA_W       => MPX_W,
     TAPS         => AUDIO_LPF_TAPS,
@@ -200,7 +200,7 @@ begin
   );
 
   -- Combines L+R and L-R into left and right
-  u_matrix : entity work.stereo_matrix
+  i_matrix : entity work.stereo_matrix
   generic map(
     DATA_W       => MPX_W,
     OUTPUT_W     => OUTPUT_DATA_W,

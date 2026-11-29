@@ -20,6 +20,7 @@ VHDL_SOURCES += $(PWD)/../../src/deemphasis_filter.vhd
 VHDL_SOURCES += $(PWD)/../../src/fir_decimator.vhd
 VHDL_SOURCES += $(PWD)/../../src/stereo_matrix.vhd
 VHDL_SOURCES += $(PWD)/../../src/fm_demodulate.vhd
+VHDL_SOURCES += $(PWD)/../../src/i2s_transmitter.vhd
 VHDL_SOURCES += $(PWD)/../../src/fm_receiver.vhd
 
 COCOTB_TOPLEVEL = fm_receiver

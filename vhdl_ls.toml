@@ -3,7 +3,8 @@ standard = "2008"
 [libraries]
 
 defaultlib.files = [
-    './src/*.vhd'
+    './src/*.vhd',
+    './tb/**/*.vhd'
 ]
 
 vhdl_common.files = [

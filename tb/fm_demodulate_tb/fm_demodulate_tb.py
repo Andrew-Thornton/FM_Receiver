@@ -114,7 +114,7 @@ def fm_iq(terms, n):
 
 async def run_and_check(dut, real, imag):
     """Drive real/imag, check the MPX and left/right bit-exactly, return (left, right)."""
-    mpx_monitor = Monitor(dut, ["mpx_o"], scope=dut.u_discriminator)
+    mpx_monitor = Monitor(dut, ["mpx_o"], scope=dut.i_discriminator)
     out_monitor = Monitor(dut, ["left_o", "right_o"], vld="b_vld_o")
     await drive(dut, {"real_i": real, "imag_i": imag}, SPACING)
     await ClockCycles(dut.clk_i, DRAIN)

@@ -22,7 +22,14 @@
 --
 -- The 240 kSPS I/Q is brought out on dec_real_o / dec_imag_o / dec_vld_o, for
 -- checking against py_sim/decimation_model.py and for ILA capture, and feeds
--- the FM demodulator.
+-- the FM demodulator. Its 48 kSPS left/right come out on left_o / right_o /
+-- b_vld_o, and as I2S on i2s_bclk_o / i2s_lrclk_o / i2s_data_o for a pair of
+-- MAX98357A amplifiers.
+--
+-- I2S: bclk = 245.76 MHz / 80 = 3.072 MHz, 64 bclk per 48 kHz frame, so the
+-- demodulator's one pair every 5120 clocks fills exactly one frame. The
+-- first 100 ms after reset are sent as silence, while the pilot PLL locks
+-- and the filters fill.
 -------------------------------------------------------------------------------
 
 library ieee;
@@ -34,6 +41,10 @@ use vhdl_common.math_utils_pkg.ceil_log2;
 use vhdl_common.common_types_pkg.all;
 use vhdl_common.fir_filter_pkg.all;
 
+library work;
+use work.fm_demod_pkg.DEMOD_SAMPLE_RATE_HZ;
+use work.fm_demod_pkg.AUDIO_DECIMATION;
+
 entity fm_receiver is
   generic(
     INPUT_CLK_FREQ_HZ : positive := 245760000;
@@ -41,17 +52,20 @@ entity fm_receiver is
     OUTPUT_DATA_W     : positive := 16
   );
   port(
-    clk_i      : in  std_logic;
-    srst_i     : in  std_logic;
-    real_i     : in  signed(INPUT_DATA_W-1 downto 0);
-    imag_i     : in  signed(INPUT_DATA_W-1 downto 0);
-    vld_i      : in  std_logic := '1';
-    dec_real_o : out signed(INPUT_DATA_W-1 downto 0);
-    dec_imag_o : out signed(INPUT_DATA_W-1 downto 0);
-    dec_vld_o  : out std_logic;
-    left_o     : out signed(OUTPUT_DATA_W-1 downto 0);
-    right_o    : out signed(OUTPUT_DATA_W-1 downto 0);
-    b_vld_o    : out std_logic
+    clk_i       : in  std_logic;
+    srst_i      : in  std_logic;
+    real_i      : in  signed(INPUT_DATA_W-1 downto 0);
+    imag_i      : in  signed(INPUT_DATA_W-1 downto 0);
+    vld_i       : in  std_logic := '1';
+    dec_real_o  : out signed(INPUT_DATA_W-1 downto 0);
+    dec_imag_o  : out signed(INPUT_DATA_W-1 downto 0);
+    dec_vld_o   : out std_logic;
+    left_o      : out signed(OUTPUT_DATA_W-1 downto 0);
+    right_o     : out signed(OUTPUT_DATA_W-1 downto 0);
+    b_vld_o     : out std_logic;
+    i2s_bclk_o  : out std_logic;
+    i2s_lrclk_o : out std_logic;
+    i2s_data_o  : out std_logic
   );
 end fm_receiver;
 
@@ -60,6 +74,12 @@ architecture rtl of fm_receiver is
   constant DESIRED_OUTPUT_FREQ_HZ : positive := 240000;
   constant DIVISION_REQUIRED      : positive := INPUT_CLK_FREQ_HZ/DESIRED_OUTPUT_FREQ_HZ;
   constant NUM_STAGES             : natural  := ceil_log2(DIVISION_REQUIRED);
+
+  -- I2S to the amplifiers: 32 bit slots, so 64 bclk per 48 kHz frame
+  constant AUDIO_RATE_HZ     : positive := DEMOD_SAMPLE_RATE_HZ / AUDIO_DECIMATION;
+  constant I2S_SLOT_W        : positive := 32;
+  constant I2S_BCLK_DIV      : positive := INPUT_CLK_FREQ_HZ / (AUDIO_RATE_HZ * 2 * I2S_SLOT_W);
+  constant AUDIO_MUTE_FRAMES : natural  := AUDIO_RATE_HZ / 10;
 
   -- PG269 half-band coefficient sets in fir_filter_pkg
   type half_band_t is (HB_FIR1A, HB_FIR2, HB_FIR3);
@@ -118,6 +138,11 @@ architecture rtl of fm_receiver is
   signal imag_stage : array_signed_t(0 to NUM_STAGES)(INPUT_DATA_W-1 downto 0) := (others => (others => '0'));
   signal stage_vld  : std_logic_vector(0 to NUM_STAGES) := (others => '0');
 
+  -- 48 kSPS audio from the demodulator
+  signal audio_left  : signed(OUTPUT_DATA_W-1 downto 0);
+  signal audio_right : signed(OUTPUT_DATA_W-1 downto 0);
+  signal audio_vld   : std_logic;
+
 begin
 
   assert INPUT_CLK_FREQ_HZ = 245760000
@@ -130,6 +155,10 @@ begin
 
   assert NUM_STAGES >= 2
   report "fm_receiver: the chain needs at least the FIR2 and FIR1A stages"
+  severity failure;
+
+  assert I2S_BCLK_DIV * AUDIO_RATE_HZ * 2 * I2S_SLOT_W = INPUT_CLK_FREQ_HZ
+  report "fm_receiver: an I2S frame must be a whole number of clocks"
   severity failure;
 
   real_stage(0) <= real_i;
@@ -148,7 +177,7 @@ begin
 
     -- Decimates I by 2. Its input arrives at most once every 2**stage
     -- clocks, so the multipliers are shared over that many clocks
-    u_dec_real : entity vhdl_common.polyphase_decimator_symmetrical
+    i_dec_real : entity vhdl_common.polyphase_decimator_symmetrical
     generic map(
       TAPS              => TAPS,
       COEFFICIENT_BITS  => COEFFICIENT_BITS,
@@ -168,7 +197,7 @@ begin
 
     -- Decimates Q by 2 identically. It sees the same valids as I, so its
     -- vld_o matches the I decimator's and is left open
-    u_dec_imag : entity vhdl_common.polyphase_decimator_symmetrical
+    i_dec_imag : entity vhdl_common.polyphase_decimator_symmetrical
     generic map(
       TAPS              => TAPS,
       COEFFICIENT_BITS  => COEFFICIENT_BITS,
@@ -193,7 +222,7 @@ begin
   dec_vld_o  <= stage_vld(NUM_STAGES);
 
   -- FM demodulator, fed the 240 kSPS I/Q from the last decimation stage
-  u_fm_demodulate : entity work.fm_demodulate
+  i_fm_demodulate : entity work.fm_demodulate
   generic map(
     INPUT_CLK_FREQ_HZ => INPUT_CLK_FREQ_HZ,
     INPUT_DATA_W      => INPUT_DATA_W,
@@ -204,11 +233,32 @@ begin
     real_i  => real_stage(NUM_STAGES),
     imag_i  => imag_stage(NUM_STAGES),
     vld_i   => stage_vld(NUM_STAGES),
-    left_o  => left_o,
-    right_o => right_o,
-    b_vld_o => b_vld_o
+    left_o  => audio_left,
+    right_o => audio_right,
+    b_vld_o => audio_vld
   );
 
-  -- TODO: I2S driver for the audio output
+  left_o  <= audio_left;
+  right_o <= audio_right;
+  b_vld_o <= audio_vld;
+
+  -- Sends the left/right audio as I2S to the two MAX98357A amplifiers,
+  -- silent for the first 100 ms after reset
+  i_i2s : entity work.i2s_transmitter
+  generic map(
+    DATA_W      => OUTPUT_DATA_W,
+    SLOT_W      => I2S_SLOT_W,
+    BCLK_DIV    => I2S_BCLK_DIV,
+    MUTE_FRAMES => AUDIO_MUTE_FRAMES
+  )port map(
+    clk_i   => clk_i,
+    srst_i  => srst_i,
+    left_i  => audio_left,
+    right_i => audio_right,
+    vld_i   => audio_vld,
+    bclk_o  => i2s_bclk_o,
+    lrclk_o => i2s_lrclk_o,
+    data_o  => i2s_data_o
+  );
 
 end rtl;

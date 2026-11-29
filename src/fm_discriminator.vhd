@@ -90,7 +90,7 @@ begin
 
   -- Multiplies each sample by the conjugate of the one before, which rotates
   -- it back by the previous sample's phase
-  u_conj_mult : entity vhdl_common.complex_mult
+  i_conj_mult : entity vhdl_common.complex_mult
   generic map(
     INPUT_DATA_W => WIDE_W
   )port map(
@@ -107,7 +107,7 @@ begin
   );
 
   -- Finds the angle of the product, the phase change between the samples
-  u_atan2 : entity vhdl_common.atan2_cordic
+  i_atan2 : entity vhdl_common.atan2_cordic
   generic map(
     ITERATIONS    => ITERATIONS,
     INPUT_DATA_W  => PROD_W,

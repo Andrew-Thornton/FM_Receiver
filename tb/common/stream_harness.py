@@ -177,8 +177,11 @@ async def check_reset_mid_stream(dut, block, n, seed):
 # pytest runner
 # ---------------------------------------------------------------------------
 
-def run_nvc(toplevel, test_module, tb_dir, extra_env=None):
-    """Build VHDL_Common and the FM_Receiver sources with NVC, then run test_module on toplevel."""
+def run_nvc(toplevel, test_module, tb_dir, extra_env=None, parameters=None):
+    """
+    Build VHDL_Common and the FM_Receiver sources with NVC, then run
+    test_module on toplevel, with its generics set from `parameters`.
+    """
     from cocotb_tools.runner import get_runner
 
     runner = get_runner("nvc")
@@ -200,6 +203,7 @@ def run_nvc(toplevel, test_module, tb_dir, extra_env=None):
         hdl_toplevel=toplevel,
         test_module=test_module,
         test_dir=build_dir,
+        parameters=parameters or {},
         extra_env=extra_env or {},
         test_args=["--wave=wave.fst"] if os.environ.get("WAVES") == "1" else [],
     )

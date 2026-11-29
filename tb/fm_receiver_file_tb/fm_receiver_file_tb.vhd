@@ -90,19 +90,22 @@ begin
   clk <= not clk after CLK_PERIOD / 2;
 
   -- The receiver under test, from the RFDC's 245.76 MSPS I/Q to 48 kSPS audio
-  u_dut : entity work.fm_receiver
+  i_dut : entity work.fm_receiver
   port map(
-    clk_i      => clk,
-    srst_i     => srst,
-    real_i     => real_in,
-    imag_i     => imag_in,
-    vld_i      => vld_in,
-    dec_real_o => dec_real,
-    dec_imag_o => dec_imag,
-    dec_vld_o  => dec_vld,
-    left_o     => left,
-    right_o    => right,
-    b_vld_o    => audio_vld
+    clk_i       => clk,
+    srst_i      => srst,
+    real_i      => real_in,
+    imag_i      => imag_in,
+    vld_i       => vld_in,
+    dec_real_o  => dec_real,
+    dec_imag_o  => dec_imag,
+    dec_vld_o   => dec_vld,
+    left_o      => left,
+    right_o     => right,
+    b_vld_o     => audio_vld,
+    i2s_bclk_o  => open,
+    i2s_lrclk_o => open,
+    i2s_data_o  => open
   );
 
   -- Resets the receiver, streams IQ_FILE one sample per clock, then lets

@@ -37,5 +37,6 @@ FM_SOURCES = [
     SRC_DIR / "fir_decimator.vhd",
     SRC_DIR / "stereo_matrix.vhd",
     SRC_DIR / "fm_demodulate.vhd",
+    SRC_DIR / "i2s_transmitter.vhd",
     SRC_DIR / "fm_receiver.vhd",
 ]
