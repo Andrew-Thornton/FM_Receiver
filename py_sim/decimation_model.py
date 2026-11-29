@@ -11,7 +11,8 @@
 --       stage  8   : FIR2   (960 kHz   -> 480 kHz)
 --       stage  9   : FIR1A  (480 kHz   -> 240 kHz)
 --
---   Each stage matches polyphase_decimator.vhd from VHDL_Common:
+--   Each stage matches polyphase_decimator_symmetrical.vhd from VHDL_Common,
+--   which gives the same outputs as polyphase_decimator.vhd:
 --       y[m] = floor( (h * x)[2m+1] / 2**GAIN_BITS )
 --   with x[n] = 0 before the first input, so output m follows the odd input
 --   2m+1, and the arithmetic shift right gives unity DC gain. I and Q are
@@ -67,7 +68,7 @@ COEFFICIENT_SETS = {name: read_coefficient_set(name) for name in set(STAGE_FILTE
 
 def decimate_by_2(x, coefficients, gain_bits):
     """
-    One polyphase_decimator stage: full-rate FIR, keep the output after each
+    One decimator stage: full-rate FIR, keep the output after each
     odd input, then the RTL's arithmetic (floor) shift right.
     """
     full_rate = np.convolve(x, coefficients)[: len(x)]

@@ -7,7 +7,7 @@ Target station: Triple J, 105.5 MHz.
 |---|---|---|---|
 | RF-ADC | RFDC | 4.9152 GSPS real | Deliberately overkill |
 | NCO mix + ÷20 decimator | RFDC | 245.76 MSPS complex | NCO = 105.5 MHz. 16-bit I + 16-bit Q, one sample per clock |
-| 10 × ÷2 polyphase decimator | `sub/VHDL_Common/src/dsp/polyphase_decimator.vhd` | 240 kSPS complex | 8× FIR3, then FIR2, then FIR1A. Also acts as the channel filter |
+| 10 × ÷2 polyphase decimator | `sub/VHDL_Common/src/dsp/polyphase_decimator_symmetrical.vhd` | 240 kSPS complex | 8× FIR3, then FIR2, then FIR1A. Also acts as the channel filter |
 | FM discriminator | `src/fm_demodulate.vhd` | 240 kSPS real (MPX) | Multiply by previous sample's conjugate, then `atan2_cordic` |
 | Mono (L+R) extraction | fabric | 48 kSPS (240 kHz ÷ 5) | 15 kHz low-pass, 50 µs de-emphasis (Australia) |
 | Capture | BRAM ILA | | First hardware milestone |
@@ -39,12 +39,13 @@ Work on the current milestone. Don't start later ones unless asked.
 
 ## Hardware constraints
 - One clock domain: 245.76 MHz on `clk_i`. Reset is `srst_i`, synchronous, active high.
-- `polyphase_decimator` filters one real stream, so each stage needs one instance for I and one for Q.
+- Each stage uses `polyphase_decimator_symmetrical`, which skips the half-band's zero taps and shares one product between mirrored taps. The whole chain needs 26 multipliers, against 42 for `polyphase_decimator`, and gives identical outputs. It only accepts symmetric coefficients, which all the PG269 sets are.
+- The decimator filters one real stream, so each stage needs one instance for I and one for Q.
 - Decimator stage n (from 0) receives one input every 2ⁿ clocks. Set `CLOCKS_PER_INPUT => 2**n` so later stages share multipliers.
 
 ## Fixed point
 - Default: 16-bit I and Q between decimator stages, with `SHIFT_RIGHT_BITS => RFSOC_<FIR>_GAIN_BITS` for unity DC gain (from `fir_filter_pkg`).
-- Outputs truncate, as `polyphase_decimator` does today. Over 10 stages this leaves a DC offset of about −5 LSB on both I and Q, as measured by `tb/fm_receiver_tb`. Rounding in `polyphase_decimator` would remove it; that change belongs in VHDL_Common.
+- Outputs truncate, as `polyphase_decimator_symmetrical` does today. Over 10 stages this leaves a DC offset of about −5 LSB on both I and Q, as measured by `tb/fm_receiver_tb`. Rounding in the decimator would remove it; that change belongs in VHDL_Common.
 - Headroom: FIR3's worst-case gain is 1.254, so an input above ±26131 can overflow stage 0, though only for a signal lined up against the coefficients. The RTL would wrap; `decimation_model.py` raises `OverflowError` instead.
 - Any change to bit widths, rounding or saturation must be made in the HDL and the Python model together.
 

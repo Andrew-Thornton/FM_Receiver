@@ -13,9 +13,11 @@
 --   stage  8   : FIR2   (960 kHz    -> 480 kHz)
 --   stage  9   : FIR1A  (480 kHz    -> 240 kHz)
 --
--- Stage n receives one input every 2**n clocks, so it shares its multipliers
--- over CLOCKS_PER_INPUT = 2**n clocks. Every stage has unity DC gain and keeps
--- the 16 bit data width. The chain is also the channel filter: flat to
+-- Each stage is a polyphase_decimator_symmetrical, which skips the half-band's
+-- zero taps and shares one product between mirrored taps. Stage n receives
+-- one input every 2**n clocks, so it shares its multipliers over
+-- CLOCKS_PER_INPUT = 2**n clocks. Every stage has unity DC gain and keeps the
+-- 16 bit data width. The chain is also the channel filter: flat to
 -- +-100 kHz, -3 dB at +-116 kHz and -97 dB at +-200 kHz.
 --
 -- The 240 kSPS I/Q is brought out on dec_real_o / dec_imag_o / dec_vld_o, for
@@ -134,8 +136,8 @@ begin
   imag_stage(0) <= imag_i;
   stage_vld(0)  <= vld_i;
 
-  -- Ten decimate-by-2 stages, each with one polyphase_decimator for I and one
-  -- for Q, using that stage's half-band coefficients
+  -- Ten decimate-by-2 stages, each with one polyphase_decimator_symmetrical
+  -- for I and one for Q, using that stage's half-band coefficients
   decimation_stage_g : for stage in 0 to NUM_STAGES-1 generate
     constant HALF_BAND        : half_band_t := stage_filter(stage);
     constant TAPS             : positive    := filter_taps(HALF_BAND);
@@ -146,7 +148,7 @@ begin
 
     -- Decimates I by 2. Its input arrives at most once every 2**stage
     -- clocks, so the multipliers are shared over that many clocks
-    u_dec_real : entity vhdl_common.polyphase_decimator
+    u_dec_real : entity vhdl_common.polyphase_decimator_symmetrical
     generic map(
       TAPS              => TAPS,
       COEFFICIENT_BITS  => COEFFICIENT_BITS,
@@ -166,7 +168,7 @@ begin
 
     -- Decimates Q by 2 identically. It sees the same valids as I, so its
     -- vld_o matches the I decimator's and is left open
-    u_dec_imag : entity vhdl_common.polyphase_decimator
+    u_dec_imag : entity vhdl_common.polyphase_decimator_symmetrical
     generic map(
       TAPS              => TAPS,
       COEFFICIENT_BITS  => COEFFICIENT_BITS,

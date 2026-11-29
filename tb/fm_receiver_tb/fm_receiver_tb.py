@@ -26,6 +26,10 @@
 --       Random samples, a reset part way through, then a fresh stream whose
 --       outputs must match the model started from zero. This shows srst_i
 --       reaches every stage.
+--   test_multiplier_count
+--       Every stage is a polyphase_decimator_symmetrical with the multiplier
+--       count VHDL_Common's model gives for its coefficients and
+--       CLOCKS_PER_INPUT, so the chain uses the symmetric, zero-skipping form.
 --   test_py_sim_capture (local only)
 --       Drives the start of py_sim/raw_data_files/iq_245M.bin and checks it
 --       bit-exactly. Skipped unless FM_RX_IQ_SAMPLES is set to the number of
@@ -63,8 +67,14 @@ BUILD_DIR    = TB_DIR / "sim_build"
 PY_SIM_DIR   = REPO_ROOT / "py_sim"
 IQ_FILE      = PY_SIM_DIR / "raw_data_files" / "iq_245M.bin"
 
+VHDL_COMMON_TB = REPO_ROOT / "sub" / "VHDL_Common" / "tb" / "polyphase_decimator_tb"
+
 sys.path.insert(0, str(PY_SIM_DIR))
-from decimation_model import decimate_iq, DECIMATION, INPUT_RATE_HZ, OUTPUT_RATE_HZ  # noqa: E402
+sys.path.insert(0, str(VHDL_COMMON_TB))
+from decimation_model import (  # noqa: E402
+    decimate_iq, DECIMATION, INPUT_RATE_HZ, OUTPUT_RATE_HZ, STAGE_FILTERS, COEFFICIENT_SETS,
+)
+from polyphase_decimator_model import symmetrical_multipliers  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -255,6 +265,25 @@ async def test_reset_mid_stream(dut):
     check_outputs(dut, monitor, real, imag)
 
 
+@cocotb.test()
+async def test_multiplier_count(dut):
+    """Each stage is a polyphase_decimator_symmetrical with its expected multiplier count."""
+    total = 0
+    for stage, name in enumerate(STAGE_FILTERS):
+        coefficients, _ = COEFFICIENT_SETS[name]
+        expected = symmetrical_multipliers(coefficients, 2 ** stage)
+        for instance in ("u_dec_real", "u_dec_imag"):
+            got = len(getattr(dut.decimation_stage_g[stage], instance).mult_terms)
+            assert got == expected, (
+                f"stage {stage} ({name}) {instance} has {got} multipliers, "
+                f"expected {expected} for polyphase_decimator_symmetrical"
+            )
+        total += 2 * expected
+        dut._log.info(f"stage {stage} {name:5s} CLOCKS_PER_INPUT={2 ** stage:3d}: "
+                      f"{expected} multipliers each for I and Q")
+    dut._log.info(f"{total} multipliers in the decimation chain")
+
+
 @cocotb.test(skip=os.environ.get("FM_RX_IQ_SAMPLES") is None)
 async def test_py_sim_capture(dut):
     """The start of the py_sim FM signal, checked bit-exactly (local only)."""
@@ -287,7 +316,7 @@ def test_fm_receiver_runner():
             COMMON_SRC / "common_pkg" / "common_types_pkg.vhd",
             COMMON_SRC / "dsp" / "math_utils_pkg.vhd",
             COMMON_SRC / "dsp" / "fir_filter_pkg.vhd",
-            COMMON_SRC / "dsp" / "polyphase_decimator.vhd",
+            COMMON_SRC / "dsp" / "polyphase_decimator_symmetrical.vhd",
             COMMON_SRC / "dsp" / "complex_mult.vhd",
             COMMON_SRC / "dsp" / "atan2_cordic.vhd",
         ],
