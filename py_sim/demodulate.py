@@ -109,11 +109,13 @@ pilot = bandpass_filter(
 
 analytic_pilot = signal.hilbert(pilot)
 
+# angle(hilbert(sin(wt))) = wt - pi/2, so add pi/2 to get the pilot's sine phase
 pilot_phase = np.unwrap(
     np.angle(analytic_pilot)
-)
+) + np.pi / 2
 
-carrier_38k = np.cos(
+# ITU-R BS.450: the 38 kHz subcarrier is sin(2wt), in phase with the pilot
+carrier_38k = np.sin(
     2.0 * pilot_phase
 )
 
@@ -230,8 +232,9 @@ os.makedirs("./output_files", exist_ok=True)
 # Mono output (L+R)
 # -------------------------------------------------------------------------
 
+# Mono needs the same de-emphasis as left / right
 mono_audio = signal.resample(
-    sum_lr,
+    deemphasis(sum_lr),
     num_output
 )
 

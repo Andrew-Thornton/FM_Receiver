@@ -6,10 +6,13 @@ Steps:
   2. Extract L and R channels
   3. Low-pass filter both channels at 15 kHz
   4. Form sum  (L+R) and difference (L-R) signals
-  5. Construct the MPX baseband:
-       MPX(t) = (L+R)  +  pilot·sin(2π·19kHz·t)  +  (L-R)·cos(2π·38kHz·t)
+  5. Apply 50 µs pre-emphasis (Australian standard)
+  6. Construct the MPX baseband (ITU-R BS.450):
+       MPX(t) = (L+R)  +  pilot·sin(2π·19kHz·t)  +  (L-R)·sin(2π·38kHz·t)
+  7. FM modulate (MPX full scale = ±75 kHz) and upsample to 245.76 MHz IQ
 """
 
+import os
 import numpy as np
 import scipy.io.wavfile as wav
 from scipy.signal import butter, sosfilt,  firwin, lfilter, resample_poly, hilbert
@@ -20,6 +23,11 @@ def upsample_x2_complex(x, h):
     up = np.zeros(len(x) * 2, dtype=np.complex64)
     up[::2] = x
     return lfilter(h, 1.0, up)
+
+
+# Output folders are not tracked by git, so create them on a fresh clone
+for folder in ["./raw_data_files", "./Intermediate_files", "./sim_images"]:
+    os.makedirs(folder, exist_ok=True)
 
 
 # ── 1. Load WAV & print signal info ──────────────────────────────────────────
@@ -80,7 +88,7 @@ def upsample_x2(x, h):
 
 h = kaiser_halfband()
 
-fs = 44100
+fs = sample_rate
 
 L_up = L.astype(np.float32)
 R_up = R.astype(np.float32)
@@ -156,41 +164,67 @@ lpr_file = "./Intermediate_files/lpr_mono_output.wav"
 wav.write(lpr_file, sample_rate, LpR_norm.astype(np.float32))
 print(f"  Saved L+R      : {lpr_file}")
 
-# ── 5. Build MPX baseband signal ──────────────────────────────────────────────
+# ── 5. 50 µs pre-emphasis ─────────────────────────────────────────────────────
+#
+# Australian broadcasts boost the treble with 50 µs pre-emphasis before
+# transmission, and demodulate.py removes it with the matching de-emphasis.
+# Real transmitters apply it before the 15 kHz low-pass; applying it after
+# gives the same result because both filters are linear.
+# This FIR is the exact inverse of a one-pole 50 µs de-emphasis at this rate.
+# The saved L+R reference above is left flat, to compare with the
+# de-emphasised demodulator output.
+#
+PREEMPHASIS_US = 50
+pre_pole = np.exp(-1.0 / (sample_rate * PREEMPHASIS_US * 1e-6))
+pre_b    = np.array([1.0, -pre_pole]) / (1.0 - pre_pole)   # unity gain at DC
+
+LpR_tx = lfilter(pre_b, 1.0, LpR)
+LmR_tx = lfilter(pre_b, 1.0, LmR)
+
+print(f"  Pre-emphasis   : {PREEMPHASIS_US} µs")
+
+# ── 6. Build MPX baseband signal ──────────────────────────────────────────────
 #
 #   MPX(t) = (L+R)
 #           + 0.1 · sin(2π · 19 kHz · t)          ← pilot tone
-#           + (L-R) · cos(2π · 38 kHz · t)         ← DSB-SC sub-carrier
+#           + (L-R) · sin(2π · 38 kHz · t)         ← DSB-SC sub-carrier
 #
-# Amplitude conventions (IEC 62106 / typical broadcast):
-#   (L+R)  → ±45 % modulation
-#   pilot  → 10 % modulation
-#   (L-R)  → ±45 % modulation
+# ITU-R BS.450: the 38 kHz subcarrier is the second harmonic of the pilot and
+# crosses zero with a positive slope at every pilot zero crossing, so both
+# are sines from the same time base. Receivers rebuild 38 kHz from the pilot
+# assuming this phase.
+#
+# Deviation budget (MPX full scale ±1 = ±75 kHz):
+#   (L+R) + (L-R) sub-carrier → peak 90 % (67.5 kHz)
+#   pilot                     → fixed 10 % (7.5 kHz)
 #
 PILOT_FREQ   = 19_000        # Hz
 SUBCARR_FREQ = 38_000        # Hz  (= 2 × pilot)
-PILOT_AMP    = 0.1           # 10 %
+PILOT_AMP    = 0.1           # 10 % of peak deviation
+AUDIO_PEAK   = 1.0 - PILOT_AMP
 
-N = len(LpR)
+N = len(LpR_tx)
 t = np.arange(N) / sample_rate
 
 pilot    = PILOT_AMP * np.sin(2 * np.pi * PILOT_FREQ   * t)
-subcarr  =             np.cos(2 * np.pi * SUBCARR_FREQ * t)
+subcarr  =             np.sin(2 * np.pi * SUBCARR_FREQ * t)
 
-# Scale L+R and L-R to ±0.45 so headroom remains for pilot
-scale = 0.45 / max(np.max(np.abs(LpR)), np.max(np.abs(LmR)), 1e-9)
-# MPX = scale * LpR + scale * LmR * subcarr
-MPX = scale * LpR + pilot + scale * LmR * subcarr
+# Scale the stereo audio so its peak uses the 90 % left after the pilot
+audio = LpR_tx + LmR_tx * subcarr
+audio *= AUDIO_PEAK / max(np.max(np.abs(audio)), 1e-9)
+
+MPX = audio + pilot
 MPX = MPX.astype(np.float32)
 
-# ── Convert to FM  ────────────────────────────────────
+# ── 7. Convert to FM  ─────────────────────────────────────────────────────────
 
-CARRIER_FREQ  = 0e6      # e.g. 105.5 MHz
+CARRIER_FREQ  = 0e6      # baseband: the RFDC NCO has already mixed 105.5 MHz to 0 Hz
 PEAK_DEVIATION = 75_000     # ±75 kHz (broadcast standard)
 
-# Normalise MPX so its peak maps to exactly ±75 kHz deviation
-mpx_peak = np.max(np.abs(MPX)) + 1e-12
-kf = PEAK_DEVIATION / mpx_peak   # Hz per unit amplitude
+# MPX full scale (±1) maps to ±75 kHz, so the pilot always sits at 7.5 kHz
+kf = PEAK_DEVIATION   # Hz per unit amplitude
+print(f"  MPX peak       : {np.max(np.abs(MPX)):.3f} of full scale "
+      f"({np.max(np.abs(MPX)) * PEAK_DEVIATION / 1e3:.1f} kHz deviation)")
 
 # Running integral of MPX (cumulative sum × dt)
 dt = 1.0 / sample_rate
@@ -240,8 +274,9 @@ print(f"  imag — max: {np.max(imag_vals):.6f}  median: {np.median(imag_vals):.
 IQ_SCALE = 512          # peak int16 value (range -512 … +512)
 
 iq_int16 = np.empty((len(iq) * 2,), dtype=np.int16)
-iq_int16[0::2] = (np.real(iq) * IQ_SCALE).astype(np.int16)
-iq_int16[1::2] = (np.imag(iq) * IQ_SCALE).astype(np.int16)
+# Round to nearest; astype alone truncates toward zero and adds distortion
+iq_int16[0::2] = np.round(np.real(iq) * IQ_SCALE).astype(np.int16)
+iq_int16[1::2] = np.round(np.imag(iq) * IQ_SCALE).astype(np.int16)
 
 iq_int16.tofile("./raw_data_files/iq_245M.bin")
 print(f"  Saved: ./raw_data_files/iq_245M.bin  (IQ scale ±{IQ_SCALE})")
@@ -283,8 +318,8 @@ print(f"max(abs(iq_noisy_i)) (renorm): {max(abs(iq_noisy_i))}")
 print(f"max(abs(iq_noisy_q)) (renorm): {max(abs(iq_noisy_q))}")
 
 iq_noisy_int16 = np.empty((len(iq) * 2,), dtype=np.int16)
-iq_noisy_int16[0::2] = (iq_noisy_i * IQ_SCALE).astype(np.int16)
-iq_noisy_int16[1::2] = (iq_noisy_q * IQ_SCALE).astype(np.int16)
+iq_noisy_int16[0::2] = np.round(iq_noisy_i * IQ_SCALE).astype(np.int16)
+iq_noisy_int16[1::2] = np.round(iq_noisy_q * IQ_SCALE).astype(np.int16)
 
 print(f"max(abs(iq_noisy_int16)) (renorm): {max(abs(iq_noisy_int16))}")
 
