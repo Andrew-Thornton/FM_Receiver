@@ -2,3 +2,4 @@
 *.png
 *.bin
 .venv/
+__pycache__
