@@ -6,13 +6,13 @@ TOPLEVEL_LANG ?= vhdl
 
 VHDL_LIB_ORDER = vhdl_common
 
+VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/common_pkg/common_types_pkg.vhd
 VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/math_utils_pkg.vhd
-VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/integrator_stage.vhd
-VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/integrator.vhd
-VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/raw_decimator.vhd
-VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/comb_filter_stage.vhd
-VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/comb_filter.vhd
-VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/dec_cic_filter.vhd
+VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/fir_filter_pkg.vhd
+VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/polyphase_decimator.vhd
+VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/complex_mult.vhd
+VHDL_SOURCES_vhdl_common += $(PWD)/../../sub/VHDL_Common/src/dsp/atan2_cordic.vhd
+VHDL_SOURCES += $(PWD)/../../src/fm_demodulate.vhd
 VHDL_SOURCES += $(PWD)/../../src/fm_receiver.vhd
 
 COCOTB_TOPLEVEL = fm_receiver

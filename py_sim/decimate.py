@@ -1,11 +1,12 @@
 """
-CIC Decimation Pipeline for IQ Binary Data
-==========================================
+Polyphase Decimation Pipeline for IQ Binary Data
+================================================
 Input:  raw_data_files/iq_245M.bin
 Format: interleaved int16 [real, imag, real, imag, ...]
 Rate:   245.76 MHz
-Filter: 12x CIC decimate-by-2 = total /4096
-Output: 245.76e6 / 4096 = 60 kHz effective sample rate
+Filter: 10 polyphase half-band decimate-by-2 stages (8x FIR3, FIR2, FIR1A)
+        = total /1024, bit-exact with src/fm_receiver.vhd (decimation_model.py)
+Output: 245.76e6 / 1024 = 240 kHz
 """
 
 import numpy as np
@@ -13,42 +14,16 @@ import matplotlib.pyplot as plt
 import os
 import sys
 
+from decimation_model import decimate_iq, STAGE_FILTERS, DECIMATION
+
 # ─── Configuration ────────────────────────────────────────────────────────────
 FILE_PATH   = "raw_data_files/iq_245M.bin"
 INPUT_RATE  = 245.76e6          # Hz
-CIC_STAGES  = 10                # number of CIC filters
-DECIMATION  = 2                 # each CIC decimates by this
-TOTAL_DEC   = DECIMATION ** CIC_STAGES   # 1024
-OUTPUT_RATE = INPUT_RATE / TOTAL_DEC     # ~240 kHz
-MAX_SAMPLES = 1e99       # cap read at ~67M samples to avoid OOM
+OUTPUT_RATE = INPUT_RATE / DECIMATION    # 240 kHz
+MAX_SAMPLES = 1e99       # cap the number of IQ samples read, to limit memory
 
-# ─── CIC Decimate-by-2 (integrator + comb + downsample) ───────────────────────
-def cic_decimate_by2(iq: np.ndarray) -> np.ndarray:
-    """
-    Single CIC stage: decimate by 2.
-      • Integrator  : running sum (IIR y[n] = x[n] + y[n-1])
-      • Downsample  : keep every 2nd sample
-      • Comb        : first-order difference (y[n] = x[n] - x[n-1])
-    Applied independently to real and imaginary parts.
-    """
-    # Use int64 to avoid overflow accumulation across many stages
-    r = iq.real.astype(np.int64)
-    i = iq.imag.astype(np.int64)
-
-    # Integrator
-    r = np.cumsum(r)
-    i = np.cumsum(i)
-
-    # Downsample
-    r = r[1::2]
-    i = i[1::2]
-
-    # Comb (first difference)
-    r = np.diff(r, prepend=0)
-    i = np.diff(i, prepend=0)
-
-    return r.astype(np.float64) + 1j * i.astype(np.float64)
-
+os.makedirs("./sim_images", exist_ok=True)
+os.makedirs("./raw_data_files", exist_ok=True)
 
 
 # ─── Load IQ file ─────────────────────────────────────────────────────────────
@@ -66,36 +41,27 @@ print(f"Reading   : {read_bytes/1e6:.1f} MB  ({read_bytes//4:,} IQ samples)")
 
 raw = np.fromfile(FILE_PATH, dtype=np.int16, count=(read_bytes // 2))
 # Deinterleave: even indices = real, odd indices = imag
-iq = raw[0::2].astype(np.float32) + 1j * raw[1::2].astype(np.float32)
-print(f"Loaded {len(iq):,} IQ samples @ {INPUT_RATE/1e6:.2f} MHz")
+real_in = raw[0::2]
+imag_in = raw[1::2]
+print(f"Loaded {len(real_in):,} IQ samples @ {INPUT_RATE/1e6:.2f} MHz")
 
 # ── Signal level diagnostics ──────────────────────────────────────────────────
-real_vals = np.abs(np.real(iq))
-imag_vals = np.abs(np.imag(iq))
+print(f"  real — max: {np.max(np.abs(real_in))}  median: {np.median(np.abs(real_in))}")
+print(f"  imag — max: {np.max(np.abs(imag_in))}  median: {np.median(np.abs(imag_in))}")
 
-print(f"  real — max: {np.max(real_vals):.6f}  median: {np.median(real_vals):.6f}")
-print(f"  imag — max: {np.max(imag_vals):.6f}  median: {np.median(imag_vals):.6f}")
+# ─── Apply the polyphase decimation chain ─────────────────────────────────────
+print(f"Decimating by {DECIMATION} with {len(STAGE_FILTERS)} stages: {', '.join(STAGE_FILTERS)}")
+real_out, imag_out = decimate_iq(real_in, imag_in)
+signal = real_out.astype(np.float64) + 1j * imag_out.astype(np.float64)
 
-# ─── Apply 12 CIC stages ──────────────────────────────────────────────────────
-signal = iq
-for stage in range(1, CIC_STAGES + 1):
-    signal = cic_decimate_by2(signal)
-    signal /= DECIMATION  # 2 remove one stage of gain each time
-    rate_now = INPUT_RATE / (DECIMATION ** stage)
-    print(f"  Stage {stage:2d}: {len(signal):>10,} samples  @ {rate_now/1e3:.2f} kHz")
-    # ── Signal level diagnostics ──────────────────────────────────────────────────
-    real_vals = np.abs(np.real(signal))
-    imag_vals = np.abs(np.imag(signal))
-
-    print(f"  real — max: {np.max(real_vals):.6f}  median: {np.median(real_vals):.6f}")
-    print(f"  imag — max: {np.max(imag_vals):.6f}  median: {np.median(imag_vals):.6f}")
-
+print(f"  real — max: {np.max(np.abs(real_out))}  median: {np.median(np.abs(real_out))}")
+print(f"  imag — max: {np.max(np.abs(imag_out))}  median: {np.median(np.abs(imag_out))}")
 print(f"\nFinal output: {len(signal):,} samples @ {OUTPUT_RATE/1e3:.3f} kHz")
 
 # ─── Plot ─────────────────────────────────────────────────────────────────────
 fig, axes = plt.subplots(3, 1, figsize=(14, 10))
 fig.suptitle(
-    f"CIC Decimation  ×4096  |  {INPUT_RATE/1e6:.2f} MHz  →  {OUTPUT_RATE/1e3:.2f} kHz",
+    f"Polyphase Decimation  ×{DECIMATION}  |  {INPUT_RATE/1e6:.2f} MHz  →  {OUTPUT_RATE/1e3:.2f} kHz",
     fontsize=13, fontweight="bold"
 )
 
@@ -107,7 +73,7 @@ ax.plot(t, signal.real, color="#2196F3", linewidth=0.6, label="I (real)")
 ax.plot(t, signal.imag, color="#FF9800", linewidth=0.6, alpha=0.75, label="Q (imag)")
 ax.set_xlabel("Time (ms)")
 ax.set_ylabel("Amplitude (counts)")
-ax.set_title("Time Domain — I/Q after CIC decimation")
+ax.set_title("Time Domain — I/Q after polyphase decimation")
 ax.legend(loc="upper right")
 ax.grid(True, alpha=0.3)
 
@@ -143,7 +109,7 @@ ax.set_ylim(bottom=mag_db.max() - 80)
 ax.grid(True, alpha=0.3)
 
 plt.tight_layout()
-out_path = "./sim_images/cic_output.png"
+out_path = "./sim_images/decimation_output.png"
 plt.savefig(out_path, dpi=150, bbox_inches="tight")
 print(f"\nPlot saved → {out_path}")
 
@@ -152,8 +118,8 @@ rate_khz = int(OUTPUT_RATE / 1e3)
 out_path = f"./raw_data_files/decimated_data_{rate_khz}kHz.bin"
 
 interleaved = np.empty(len(signal) * 2, dtype=np.int16)
-interleaved[0::2] = signal.real.astype(np.int16)
-interleaved[1::2] = signal.imag.astype(np.int16)
+interleaved[0::2] = real_out.astype(np.int16)
+interleaved[1::2] = imag_out.astype(np.int16)
 interleaved.tofile(out_path)
 
 # Print first 10 int16 values in hex

@@ -23,14 +23,14 @@ Rate and bandwidth checks:
 - The conjugate-multiply discriminator has a sinc(f/fs) response: −0.71 dB at 53 kHz. Left uncorrected, this lowers L−R by about 4% and limits stereo separation to about 34 dB. The stereo stage must correct it, either with a gain of about 1.04 on L−R before the stereo matrix or with a small compensation filter.
 
 ## Current state vs target
-- `src/fm_receiver.vhd` still decimates with CIC stages (`dec_cic_filter`) down to 120 kHz. This is legacy; replace it with the 10-stage polyphase chain to 240 kHz.
-- `py_sim/decimate.py` already outputs 240 kHz but uses CIC stages. Replace them with the polyphase chain (8× FIR3, FIR2, FIR1A) using the same coefficients as `fir_filter_pkg`.
-- `py_sim/demodulate.py` and `tb/fm_demodulate_tb` already expect 240 kHz input and should keep doing so.
+- Done: `src/fm_receiver.vhd` decimates with the 10-stage polyphase chain to 240 kHz and feeds `fm_demodulate`. The 240 kSPS I/Q is also brought out on `dec_real_o` / `dec_imag_o` / `dec_vld_o` for checking and ILA capture.
+- Done: `py_sim/decimation_model.py` is the bit-exact model of that chain. `py_sim/decimate.py` uses it, and `tb/fm_receiver_tb` checks the RTL against it.
+- Next: `src/fm_demodulate.vhd` (milestone 3) is unfinished. Its outputs aren't driven yet, and it doesn't follow the style rules yet. `py_sim/demodulate.py` and `tb/fm_demodulate_tb` expect 240 kHz input.
 - Where the code and this file disagree, this file describes the target. Point out the disagreement rather than silently picking one.
 
 ## Milestones
 1. Python model of the full chain at 240 kHz (generate → decimate → demodulate).
-2. Polyphase decimation chain in `src/fm_receiver.vhd`, checked against the Python model.
+2. Polyphase decimation chain in `src/fm_receiver.vhd`, checked against the Python model. (Done.)
 3. FM discriminator at 240 kSPS.
 4. Mono (L+R) extraction, captured in a BRAM ILA on hardware.
 5. Later: stereo (19 kHz pilot, 38 kHz L−R subcarrier, discriminator droop correction on L−R), then audio out to a speaker.
@@ -44,7 +44,8 @@ Work on the current milestone. Don't start later ones unless asked.
 
 ## Fixed point
 - Default: 16-bit I and Q between decimator stages, with `SHIFT_RIGHT_BITS => RFSOC_<FIR>_GAIN_BITS` for unity DC gain (from `fir_filter_pkg`).
-- Outputs truncate, as `polyphase_decimator` does today.
+- Outputs truncate, as `polyphase_decimator` does today. Over 10 stages this leaves a DC offset of about −5 LSB on both I and Q, as measured by `tb/fm_receiver_tb`. Rounding in `polyphase_decimator` would remove it; that change belongs in VHDL_Common.
+- Headroom: FIR3's worst-case gain is 1.254, so an input above ±26131 can overflow stage 0, though only for a signal lined up against the coefficients. The RTL would wrap; `decimation_model.py` raises `OverflowError` instead.
 - Any change to bit widths, rounding or saturation must be made in the HDL and the Python model together.
 
 ## Python model (py_sim)
