@@ -218,8 +218,23 @@ MPX = MPX.astype(np.float32)
 
 # ── 7. Convert to FM  ─────────────────────────────────────────────────────────
 
-CARRIER_FREQ  = 0e6      # baseband: the RFDC NCO has already mixed 105.5 MHz to 0 Hz
 PEAK_DEVIATION = 75_000     # ±75 kHz (broadcast standard)
+
+# Test-signal options. The defaults give one perfectly tuned station.
+#   CARRIER_OFFSET_HZ   : tuning error left after the RFDC NCO has mixed
+#                         105.5 MHz to 0 Hz. ~1_000 mimics a 10 ppm clock error.
+#   NEIGHBOUR_LEVEL_DB  : None for no neighbour, or its level relative to the
+#                         wanted station, e.g. -10, to test channel rejection.
+#   NEIGHBOUR_OFFSET_HZ : neighbour's distance from the wanted station
+#                         (200 kHz = adjacent channel).
+CARRIER_OFFSET_HZ   = 0
+NEIGHBOUR_LEVEL_DB  = None
+NEIGHBOUR_OFFSET_HZ = 200_000
+
+# The neighbour's ~±130 kHz spectrum must stay inside the upsampling filters'
+# passband at this 1.024 MHz rate
+if NEIGHBOUR_LEVEL_DB is not None and abs(NEIGHBOUR_OFFSET_HZ + CARRIER_OFFSET_HZ) > 250_000:
+    raise ValueError("NEIGHBOUR_OFFSET_HZ + CARRIER_OFFSET_HZ must be within ±250 kHz")
 
 # MPX full scale (±1) maps to ±75 kHz, so the pilot always sits at 7.5 kHz
 kf = PEAK_DEVIATION   # Hz per unit amplitude
@@ -232,7 +247,18 @@ phase = 2 * np.pi * kf * np.cumsum(MPX) * dt
 
 # FM modulated carrier
 t = np.arange(len(MPX)) / sample_rate
-fm_signal = np.exp(1j * (2 * np.pi * CARRIER_FREQ * t + phase))
+fm_signal = np.exp(1j * (2 * np.pi * CARRIER_OFFSET_HZ * t + phase))
+print(f"  Carrier offset : {CARRIER_OFFSET_HZ} Hz")
+
+# Optional neighbouring station. It carries the same programme played
+# backwards, so its content is unrelated to ours but its spectrum and
+# deviation are realistic.
+if NEIGHBOUR_LEVEL_DB is not None:
+    neighbour_phase = 2 * np.pi * kf * np.cumsum(MPX[::-1]) * dt
+    neighbour_freq  = CARRIER_OFFSET_HZ + NEIGHBOUR_OFFSET_HZ
+    fm_signal = fm_signal + 10 ** (NEIGHBOUR_LEVEL_DB / 20) * np.exp(
+        1j * (2 * np.pi * neighbour_freq * t + neighbour_phase))
+    print(f"  Neighbour      : {NEIGHBOUR_LEVEL_DB} dB at {NEIGHBOUR_OFFSET_HZ / 1e3:+.0f} kHz")
 
 # ── Upsample signal ────────────────────────────────────
 

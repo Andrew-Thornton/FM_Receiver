@@ -55,6 +55,8 @@ Work on the current milestone. Don't start later ones unless asked.
 Run the scripts from inside `py_sim/`, because their paths are relative:
 - `wav_shortener.py`: `input_files/my_wav.wav` → `input_files/my_wav_short.wav` (1 s clip).
 - `generate_fm_signal.py`: `input_files/my_wav_short.wav` → `raw_data_files/iq_245M.bin`, an FM signal representative of a real-world broadcast at 245.76 MSPS complex. Also writes a noisy version, `iq_245M_noisy.bin`.
+  - Follows ITU-R BS.450: the 19 kHz pilot and the 38 kHz subcarrier are both sines, in phase. Uses 50 µs pre-emphasis, a fixed 10% pilot, and audio peaking at 90% of ±75 kHz.
+  - Options at the top of the FM section: `CARRIER_OFFSET_HZ` (tuning error) and `NEIGHBOUR_LEVEL_DB` / `NEIGHBOUR_OFFSET_HZ` (an adjacent station). Both are off by default.
 - `decimate.py`: `raw_data_files/iq_245M.bin` → `raw_data_files/decimated_data_240kHz.bin`.
 - `demodulate.py`: the decimated file → mono and stereo audio in `output_files/mono_out.wav` and `output_files/stereo_out.wav`.
 

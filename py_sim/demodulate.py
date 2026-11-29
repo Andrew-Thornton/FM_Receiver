@@ -157,7 +157,8 @@ print(f"Applying {DEEMPHASIS_US} µs deemphasis...")
 
 tau = DEEMPHASIS_US * 1e-6
 
-alpha = 1.0 / (1.0 + INPUT_RATE * tau)
+# Exact one-pole 50 µs response; 1/(1 + fs*tau) only approximates it (~52 µs)
+alpha = 1.0 - np.exp(-1.0 / (INPUT_RATE * tau))
 
 def deemphasis(x):
     y = np.zeros_like(x)

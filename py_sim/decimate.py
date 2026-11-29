@@ -160,7 +160,7 @@ interleaved.tofile(out_path)
 print("First 10 input words (int16, hex):")
 for i, val in enumerate(interleaved[:10]):
     print(f"size of interleaved = {sys.getsizeof(val)}")
-    print(f"  [{i}] 0x{val & 0xFFFF:04X}  ({val})")
+    print(f"  [{i}] 0x{int(val) & 0xFFFF:04X}  ({val})")
 
 print(f"\nSaved {len(signal):,} IQ pairs → {out_path}")
 print(f"Format : interleaved int16 [I, Q, I, Q, ...]")
