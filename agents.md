@@ -19,6 +19,7 @@ All proccesses should have a name
 All processes and instantiations should have a description above descibing what it is doing.
 All modules that are not packages must have a cocotb pytest marked prod.
 All testbenches should be run in .github/workdlows/run_testbenches.yml through pytest -n auto -m prod
+wav files and binary files are not to be committed into git
 
 # Simulator
 Use the latest NVC simulator and cocotb testbenches.
