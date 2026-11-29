@@ -27,7 +27,7 @@ python generate_fm_signal.py
 
 Then to simulate demodulating the signal there are 2 scripts
 ```
-python cic_decimate.py
+python decimate.py
 python demodulate.py
 ```
 
